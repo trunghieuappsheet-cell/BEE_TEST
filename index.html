@@ -1655,6 +1655,8 @@
         let isServerConfigLoaded = false;
         let isSavingToSheet = false;
         let pendingSaveAfterCurrent = false;
+        let lastServerConfig = {};
+        let brokenJsonKeys = new Set();
 
         function safeGetStorage(key, fallback = null) {
             try {
@@ -2379,28 +2381,37 @@
             }
         }
 
-        function safeParseJsonField(val, fallback) {
+        function safeParseJsonField(val, fallback, keyName = "") {
             if (val === undefined || val === null || val === "") return fallback;
             if (typeof val === "object") return val;
-            try { return JSON.parse(val); } catch (e) { return fallback; }
+            try {
+                return JSON.parse(val);
+            } catch (e) {
+                if (keyName) {
+                    console.warn("JSON parse failed for key (preserving raw server value):", keyName, e);
+                    brokenJsonKeys.add(keyName);
+                }
+                return fallback;
+            }
         }
 
         function parseConfigToArrays(cfg) {
-            menuArray = safeParseJsonField(cfg.menuData, []);
-            aboutPageObj = safeParseJsonField(cfg.aboutPageData, {});
-            teacherPageObj = safeParseJsonField(cfg.teacherPageData, {});
-            bannersArray = safeParseJsonField(cfg.bannersData, []);
-            eventsArray = safeParseJsonField(cfg.eventsData, []);
-            reasonsArray = safeParseJsonField(cfg.reasonsData, []);
-            coursesArray = safeParseJsonField(cfg.coursesData, []);
-            teachersArray = safeParseJsonField(cfg.teachersData, []);
-            achievementsArray = safeParseJsonField(cfg.achievementsData, []);
-            testimonialsArray = safeParseJsonField(cfg.testimonialsData, []);
-            studentVideosArray = safeParseJsonField(cfg.studentVideosData, []);
-            newsArray = safeParseJsonField(cfg.newsData, []);
-            communityArray = safeParseJsonField(cfg.communityData, []);
-            studentTypesArray = safeParseJsonField(cfg.studentTypesData, []);
-            leadStatusesArray = safeParseJsonField(cfg.leadStatusesData, []);
+            brokenJsonKeys.clear();
+            menuArray = safeParseJsonField(cfg.menuData, [], 'menuData');
+            aboutPageObj = safeParseJsonField(cfg.aboutPageData, {}, 'aboutPageData');
+            teacherPageObj = safeParseJsonField(cfg.teacherPageData, {}, 'teacherPageData');
+            bannersArray = safeParseJsonField(cfg.bannersData, [], 'bannersData');
+            eventsArray = safeParseJsonField(cfg.eventsData, [], 'eventsData');
+            reasonsArray = safeParseJsonField(cfg.reasonsData, [], 'reasonsData');
+            coursesArray = safeParseJsonField(cfg.coursesData, [], 'coursesData');
+            teachersArray = safeParseJsonField(cfg.teachersData, [], 'teachersData');
+            achievementsArray = safeParseJsonField(cfg.achievementsData, [], 'achievementsData');
+            testimonialsArray = safeParseJsonField(cfg.testimonialsData, [], 'testimonialsData');
+            studentVideosArray = safeParseJsonField(cfg.studentVideosData, [], 'studentVideosData');
+            newsArray = safeParseJsonField(cfg.newsData, [], 'newsData');
+            communityArray = safeParseJsonField(cfg.communityData, [], 'communityData');
+            studentTypesArray = safeParseJsonField(cfg.studentTypesData, [], 'studentTypesData');
+            leadStatusesArray = safeParseJsonField(cfg.leadStatusesData, [], 'leadStatusesData');
         }
 
         function renderAllSectionsSafely() {
@@ -2440,8 +2451,8 @@
                 if (!res.ok) throw new Error("Network error: " + res.status);
                 const rawConfig = await res.json();
 
-                if (!rawConfig || typeof rawConfig !== 'object') {
-                    throw new Error("Invalid config payload");
+                if (!rawConfig || typeof rawConfig !== 'object' || Array.isArray(rawConfig) || rawConfig.error || rawConfig.success === false || Object.keys(rawConfig).length === 0) {
+                    throw new Error("Invalid or empty config payload from Google Sheet");
                 }
 
                 let fetchedConfig = {};
@@ -2456,7 +2467,8 @@
 
                 sanitizeLegacyEECData(fetchedConfig);
 
-                currentConfig = fetchedConfig;
+                lastServerConfig = Object.assign({}, fetchedConfig);
+                currentConfig = Object.assign({}, fetchedConfig);
                 parseConfigToArrays(currentConfig);
                 initDefaultDataIfEmpty();
                 isServerConfigLoaded = true;
@@ -2582,7 +2594,13 @@
                     el.innerHTML = cleanVal;
                 }
                 el.oninput = () => {
-                    currentConfig[key] = key.startsWith('footer') ? stripWhiteBackgroundHtml(el.innerHTML) : el.innerHTML;
+                    const updatedVal = key.startsWith('footer') ? stripWhiteBackgroundHtml(el.innerHTML) : el.innerHTML;
+                    currentConfig[key] = updatedVal;
+                    document.querySelectorAll(`[data-key="${key}"]`).forEach(other => {
+                        if (other !== el && other.innerHTML !== updatedVal) {
+                            other.innerHTML = updatedVal;
+                        }
+                    });
                 };
             });
 
@@ -2825,7 +2843,7 @@
         // 3. Chuyển đổi giữa các trang
         function hideAllMainViews() {
             harvestAllLiveDomEdits();
-            if (hasUnsavedInlineEdits && localStorage.getItem('role') === 'admin') {
+            if (hasUnsavedInlineEdits && safeGetStorage('role') === 'admin') {
                 hasUnsavedInlineEdits = false;
                 if (autoSyncTimer) clearTimeout(autoSyncTimer);
                 saveAllToGoogleSheet(true);
@@ -2883,7 +2901,7 @@
             subView.classList.remove('hidden');
             contentArea.innerHTML = target.content || `<h2>${target.title}</h2><p>Nhập nội dung cho trang này...</p>`;
             
-            if (localStorage.getItem('role') === 'admin') {
+            if (safeGetStorage('role') === 'admin') {
                 contentArea.contentEditable = "true";
                 contentArea.classList.add('editable', 'is-admin');
                 contentArea.oninput = () => {
@@ -2937,7 +2955,7 @@
                         </div>
 
                         <div class="w-full md:w-1/2 relative">
-                            <div onclick="if(localStorage.getItem('role')!=='admin') openCourseSubDetailView(${sIdx});" class="relative rounded-2xl overflow-hidden border-2 border-gray-800 shadow-lg bg-white aspect-[16/10] cursor-pointer group">
+                            <div onclick="if(safeGetStorage('role')!=='admin') openCourseSubDetailView(${sIdx});" class="relative rounded-2xl overflow-hidden border-2 border-gray-800 shadow-lg bg-white aspect-[16/10] cursor-pointer group">
                                 <img src="${sub.img || course.img}" class="w-full h-full object-cover group-hover:scale-105 transition duration-500" alt="${stripHtmlTags(sub.title)}">
                                 
                                 <div class="absolute -bottom-2 -left-2 pointer-events-none flex flex-col gap-1.5 z-10">
@@ -2977,7 +2995,7 @@
 
             const contentArea = document.getElementById('coursePageContentArea');
             contentArea.innerHTML = course.pageContent || course.detailDesc || "<h3>Thông tin khóa học</h3><p>Nhập nội dung bổ sung cho khóa học này...</p>";
-            if (localStorage.getItem('role') === 'admin') {
+            if (safeGetStorage('role') === 'admin') {
                 contentArea.contentEditable = "true";
                 contentArea.classList.add('editable', 'is-admin');
             } else {
@@ -3053,7 +3071,7 @@
             const contentArea = document.getElementById('courseSubDetail_content_dom');
             contentArea.innerHTML = sub.detailContent || `<h3>${stripHtmlTags(sub.title)}</h3><p>Nhập nội dung chi tiết cho khóa học này...</p>`;
 
-            if (localStorage.getItem('role') === 'admin') {
+            if (safeGetStorage('role') === 'admin') {
                 contentArea.contentEditable = "true";
                 contentArea.classList.add('editable', 'is-admin');
             } else {
@@ -3596,7 +3614,7 @@
         }
 
         function handleEventClick(e, idx) {
-            if (localStorage.getItem('role') === 'admin') {
+            if (safeGetStorage('role') === 'admin') {
                 e.preventDefault();
                 editEventLink(idx);
                 return false;
@@ -3654,7 +3672,7 @@
         }
 
         function handleIconClick(idx) {
-            if (localStorage.getItem('role') !== 'admin') return;
+            if (safeGetStorage('role') !== 'admin') return;
             iconPickerMode = 'reason';
             activeReasonIconIndex = idx;
             document.getElementById('iconColorPicker').value = reasonsArray[idx].color || "#0c389b";
@@ -3663,7 +3681,7 @@
         }
 
         function openFormMascotIconPicker() {
-            if (localStorage.getItem('role') !== 'admin') return;
+            if (safeGetStorage('role') !== 'admin') return;
             iconPickerMode = 'formMascot';
             activeReasonIconIndex = null;
             document.getElementById('iconColorPicker').value = currentConfig.formMascotColor || "#facc15";
@@ -3688,6 +3706,7 @@
             const pickedColor = document.getElementById('iconColorPicker').value;
             document.getElementById('iconPickerModal').classList.add('hidden');
             if (iconPickerMode === 'formMascot') {
+                harvestAllLiveDomEdits();
                 currentConfig.formMascotType = 'icon';
                 currentConfig.formMascotIcon = iconClass;
                 currentConfig.formMascotColor = pickedColor;
@@ -3727,7 +3746,7 @@
                         </div>
 
                         <div class="w-full md:w-1/2 relative">
-                            <div onclick="if(localStorage.getItem('role')!=='admin') openCoursePageView('${course.id}');" class="relative rounded-2xl overflow-hidden border-2 border-gray-800 shadow-lg bg-white aspect-[16/10] cursor-pointer group">
+                            <div onclick="if(safeGetStorage('role')!=='admin') openCoursePageView('${course.id}');" class="relative rounded-2xl overflow-hidden border-2 border-gray-800 shadow-lg bg-white aspect-[16/10] cursor-pointer group">
                                 <img src="${course.img}" class="w-full h-full object-cover group-hover:scale-105 transition duration-500" alt="Course">
                                 
                                 <div class="absolute -bottom-2 -left-2 pointer-events-none flex flex-col gap-1.5 z-10">
@@ -3867,7 +3886,7 @@
                             </div>
                         </div>
 
-                        <div onclick="if(localStorage.getItem('role')!=='admin') openTeachersPageView();" class="bg-[#fff9e6] border-2 border-gray-900 rounded-xl overflow-hidden shadow-[-4px_6px_0px_#eab308] relative aspect-[4/4] cursor-pointer">
+                        <div onclick="if(safeGetStorage('role')!=='admin') openTeachersPageView();" class="bg-[#fff9e6] border-2 border-gray-900 rounded-xl overflow-hidden shadow-[-4px_6px_0px_#eab308] relative aspect-[4/4] cursor-pointer">
                             <img src="${t.img}" class="w-full h-full object-cover" alt="${t.name}">
                             <div class="admin-only hidden absolute top-2 left-2 z-20">
                                 <button type="button" onclick="event.stopPropagation(); openCropperModal('teacher', ${idx}, 1, 500, 500, 'Ảnh Giảng Viên (Chuẩn: 500x500px - 1:1)', false)" class="bg-yellow-400 text-black text-xs font-bold px-2.5 py-1 rounded shadow">
@@ -4199,7 +4218,7 @@
         }
 
         function handleNewsClick(e, idx) {
-            if (localStorage.getItem('role') === 'admin') {
+            if (safeGetStorage('role') === 'admin') {
                 e.preventDefault();
                 editNewsLink(idx);
                 return false;
@@ -4296,7 +4315,7 @@
         }
 
         function handleCommunityClick(e, idx) {
-            if (localStorage.getItem('role') === 'admin') {
+            if (safeGetStorage('role') === 'admin') {
                 e.preventDefault();
                 editCommunityLink(idx);
                 return false;
@@ -4435,6 +4454,7 @@
                         closeCropperModal();
                         return;
                     } else if (cropJob.type === 'config') {
+                        harvestAllLiveDomEdits();
                         currentConfig[cropJob.key] = res.url;
                         if (cropJob.key === 'formMascot') {
                             currentConfig.formMascotType = 'image';
@@ -4724,6 +4744,7 @@ ${teachersText}
         };
 
         async function applyAndSaveSettings() {
+            harvestAllLiveDomEdits();
             currentConfig.siteTitle = document.getElementById('set_siteTitle').value;
             currentConfig.primaryColor = document.getElementById('set_primaryColorHex').value || document.getElementById('set_primaryColor').value;
             
@@ -4803,57 +4824,68 @@ ${teachersText}
         function harvestAllLiveDomEdits() {
             // 1. Gom tất cả thẻ [data-key] đang hiển thị (tránh thẻ ẩn ở trang khác ghi đè)
             document.querySelectorAll('[data-key]').forEach(el => {
-                if (el.offsetParent === null) return;
+                if (el.closest('.hidden')) return;
                 const k = el.getAttribute('data-key');
                 currentConfig[k] = k.startsWith('footer') ? stripWhiteBackgroundHtml(el.innerHTML) : el.innerHTML;
             });
 
-            // 2. Gom các trường tĩnh trên trang Về chúng tôi
-            const aboutMap = {
-                quoteTitle: 'about_quoteTitle_dom',
-                quoteDesc: 'about_quoteDesc_dom',
-                introTitle: 'about_introTitle_dom',
-                introText: 'about_introText_dom',
-                coreBrandTitle: 'about_coreBrandTitle_dom',
-                coreSectionSubtitle: 'about_coreSectionSubtitle_dom',
-                commitTitle: 'about_commitTitle_dom',
-                commitSubtitle: 'about_commitSubtitle_dom'
-            };
-            for (let prop in aboutMap) {
-                const domEl = document.getElementById(aboutMap[prop]);
-                if (domEl && aboutPageObj) {
-                    aboutPageObj[prop] = domEl.innerHTML;
+            const homeViewEl = document.getElementById('homePageView');
+            const aboutViewEl = document.getElementById('aboutPageView');
+            const teachersViewEl = document.getElementById('teachersPageView');
+            const courseViewEl = document.getElementById('coursePageView');
+            const isHomeVisible = !!(homeViewEl && !homeViewEl.classList.contains('hidden'));
+            const isAboutPageVisible = !!(aboutViewEl && !aboutViewEl.classList.contains('hidden'));
+            const isTeachersPageVisible = !!(teachersViewEl && !teachersViewEl.classList.contains('hidden'));
+            const isCoursePageVisible = !!(courseViewEl && !courseViewEl.classList.contains('hidden'));
+
+            // 2. Chỉ gom các trường tĩnh trên trang Về chúng tôi KHI trang này đang mở
+            if (isAboutPageVisible && aboutPageObj) {
+                const aboutMap = {
+                    quoteTitle: 'about_quoteTitle_dom',
+                    quoteDesc: 'about_quoteDesc_dom',
+                    introTitle: 'about_introTitle_dom',
+                    introText: 'about_introText_dom',
+                    coreBrandTitle: 'about_coreBrandTitle_dom',
+                    coreSectionSubtitle: 'about_coreSectionSubtitle_dom',
+                    commitTitle: 'about_commitTitle_dom',
+                    commitSubtitle: 'about_commitSubtitle_dom'
+                };
+                for (let prop in aboutMap) {
+                    const domEl = document.getElementById(aboutMap[prop]);
+                    if (domEl) {
+                        aboutPageObj[prop] = domEl.innerHTML;
+                    }
                 }
             }
 
-            // 3. Gom các trường tĩnh trên trang Đội ngũ giáo viên
-            const tListTitle = document.getElementById('teacherPage_listTitle_dom');
-            const tListSub = document.getElementById('teacherPage_listSubtitle_dom');
-            if (tListTitle && teacherPageObj) teacherPageObj.listTitle = tListTitle.innerHTML;
-            if (tListSub && teacherPageObj) teacherPageObj.listSubtitle = tListSub.innerHTML;
+            // 3. Chỉ gom các trường tĩnh trên trang Đội ngũ giáo viên KHI trang này đang mở
+            if (isTeachersPageVisible && teacherPageObj) {
+                const tListTitle = document.getElementById('teacherPage_listTitle_dom');
+                const tListSub = document.getElementById('teacherPage_listSubtitle_dom');
+                if (tListTitle) teacherPageObj.listTitle = tListTitle.innerHTML;
+                if (tListSub) teacherPageObj.listSubtitle = tListSub.innerHTML;
+            }
 
-            // 4. Gom toàn bộ các phần tử danh sách động có gắn data-sync-group
-            const isTeachersPageVisible = !document.getElementById('teachersPageView').classList.contains('hidden');
-            const isAboutPageVisible = !document.getElementById('aboutPageView').classList.contains('hidden');
-            const isCoursePageVisible = !document.getElementById('coursePageView').classList.contains('hidden');
+            // 4. Gom toàn bộ các phần tử danh sách động có gắn data-sync-group (chỉ gom từ view đang mở)
             document.querySelectorAll('[data-sync-group]').forEach(el => {
+                if (el.closest('.hidden')) return;
                 const group = el.getAttribute('data-sync-group');
                 const idx = Number(el.getAttribute('data-sync-idx'));
                 const field = el.getAttribute('data-sync-field');
                 const val = el.innerHTML;
 
-                if (group === 'reason' && reasonsArray[idx]) reasonsArray[idx][field] = val;
-                else if (group === 'course' && !isCoursePageVisible && coursesArray[idx]) coursesArray[idx][field] = val;
+                if (group === 'reason' && isHomeVisible && reasonsArray[idx]) reasonsArray[idx][field] = val;
+                else if (group === 'course' && isHomeVisible && coursesArray[idx]) coursesArray[idx][field] = val;
                 else if (group === 'achieveAbout' && isAboutPageVisible && achievementsArray[idx]) achievementsArray[idx][field] = val;
-                else if (group === 'achieveHome' && !isAboutPageVisible && achievementsArray[idx]) achievementsArray[idx][field] = val;
-                else if (group === 'testimonial' && testimonialsArray[idx]) testimonialsArray[idx][field] = val;
-                else if (group === 'news' && newsArray[idx]) newsArray[idx][field] = val;
-                else if (group === 'community' && communityArray[idx]) communityArray[idx][field] = val;
-                else if (group === 'aboutPillar' && aboutPageObj?.pillars?.[idx]) aboutPageObj.pillars[idx][field] = val;
-                else if (group === 'aboutCommit' && aboutPageObj?.commitments?.[idx]) aboutPageObj.commitments[idx][field] = val;
-                else if (group === 'teacherHighlight' && teacherPageObj?.highlights?.[idx]) teacherPageObj.highlights[idx][field] = val;
+                else if (group === 'achieveHome' && isHomeVisible && achievementsArray[idx]) achievementsArray[idx][field] = val;
+                else if (group === 'testimonial' && isHomeVisible && testimonialsArray[idx]) testimonialsArray[idx][field] = val;
+                else if (group === 'news' && isHomeVisible && newsArray[idx]) newsArray[idx][field] = val;
+                else if (group === 'community' && isHomeVisible && communityArray[idx]) communityArray[idx][field] = val;
+                else if (group === 'aboutPillar' && isAboutPageVisible && aboutPageObj?.pillars?.[idx]) aboutPageObj.pillars[idx][field] = val;
+                else if (group === 'aboutCommit' && isAboutPageVisible && aboutPageObj?.commitments?.[idx]) aboutPageObj.commitments[idx][field] = val;
+                else if (group === 'teacherHighlight' && isTeachersPageVisible && teacherPageObj?.highlights?.[idx]) teacherPageObj.highlights[idx][field] = val;
                 else if (group === 'teacherDetail' && isTeachersPageVisible && teachersArray[idx]) teachersArray[idx][field] = val;
-                else if (group === 'teacherHome' && !isTeachersPageVisible && teachersArray[idx]) teachersArray[idx][field] = val;
+                else if (group === 'teacherHome' && isHomeVisible && teachersArray[idx]) teachersArray[idx][field] = val;
             });
 
             // 5. Gom nội dung trang con tự soạn nếu đang mở
@@ -4912,6 +4944,15 @@ ${teachersText}
         }
 
         async function saveAllToGoogleSheet(isSilent = false) {
+            if (!isServerConfigLoaded) {
+                const syncBadge = document.getElementById('syncStatusIndicator');
+                if (syncBadge) {
+                    syncBadge.innerHTML = '<i class="fa fa-shield-halved text-amber-400"></i> Đã khóa lưu (chưa tải xong dữ liệu Sheet)';
+                    syncBadge.classList.remove('hidden');
+                }
+                showCustomToast("Chưa tải được dữ liệu gốc từ Google Sheet — đã tự động khóa lưu để tránh ghi đè mất dữ liệu cũ! Hãy bấm 'Tải lại từ Sheet' trước.", true);
+                return;
+            }
             if (isSavingToSheet) {
                 pendingSaveAfterCurrent = true;
                 return;
@@ -4934,34 +4975,48 @@ ${teachersText}
             harvestAllLiveDomEdits();
 
             currentConfig.link_phone = normalizePhoneString(currentConfig.link_phone);
-            currentConfig.menuData = JSON.stringify(menuArray);
-            currentConfig.aboutPageData = JSON.stringify(aboutPageObj);
-            currentConfig.teacherPageData = JSON.stringify(teacherPageObj);
-            currentConfig.bannersData = JSON.stringify(bannersArray);
-            currentConfig.eventsData = JSON.stringify(eventsArray);
-            currentConfig.reasonsData = JSON.stringify(reasonsArray);
-            currentConfig.coursesData = JSON.stringify(coursesArray);
-            currentConfig.teachersData = JSON.stringify(teachersArray);
-            currentConfig.achievementsData = JSON.stringify(achievementsArray);
-            currentConfig.testimonialsData = JSON.stringify(testimonialsArray);
-            currentConfig.studentVideosData = JSON.stringify(studentVideosArray);
-            currentConfig.newsData = JSON.stringify(newsArray);
-            currentConfig.communityData = JSON.stringify(communityArray);
-            currentConfig.studentTypesData = JSON.stringify(studentTypesArray);
-            currentConfig.leadStatusesData = JSON.stringify(leadStatusesArray);
+            const arrayFieldMap = {
+                menuData: menuArray,
+                aboutPageData: aboutPageObj,
+                teacherPageData: teacherPageObj,
+                bannersData: bannersArray,
+                eventsData: eventsArray,
+                reasonsData: reasonsArray,
+                coursesData: coursesArray,
+                teachersData: teachersArray,
+                achievementsData: achievementsArray,
+                testimonialsData: testimonialsArray,
+                studentVideosData: studentVideosArray,
+                newsData: newsArray,
+                communityData: communityArray,
+                studentTypesData: studentTypesArray,
+                leadStatusesData: leadStatusesArray
+            };
+            for (const key in arrayFieldMap) {
+                if (brokenJsonKeys.has(key) && lastServerConfig[key]) {
+                    currentConfig[key] = lastServerConfig[key];
+                } else {
+                    currentConfig[key] = JSON.stringify(arrayFieldMap[key]);
+                }
+            }
 
-            safeSetStorage(CONFIG_CACHE_KEY, JSON.stringify(currentConfig));
+            // Gộp với bản gốc từ Sheet để không bao giờ làm rơi hoặc reset các khóa khác trên Sheet
+            const payloadToSave = Object.assign({}, lastServerConfig, currentConfig);
+            currentConfig = payloadToSave;
+
+            safeSetStorage(CONFIG_CACHE_KEY, JSON.stringify(payloadToSave));
 
             try {
                 let response = await fetch(APPS_SCRIPT_URL, {
                     method: 'POST',
                     redirect: 'follow',
                     headers: { "Content-Type": "text/plain;charset=utf-8" },
-                    body: JSON.stringify({ action: 'update_config', data: currentConfig })
+                    body: JSON.stringify({ action: 'update_config', data: payloadToSave })
                 });
                 let res = await response.json();
 
                 if (res && res.success) {
+                    lastServerConfig = Object.assign({}, payloadToSave);
                     isServerConfigLoaded = true;
                     hasUnsavedInlineEdits = false;
                     if (!isSilent) {
@@ -5004,7 +5059,7 @@ ${teachersText}
 
         // Tự động đồng bộ online lên Google Sheet sau khi Admin chỉnh sửa bất kỳ nội dung nào (kể cả trang con khóa học)
         document.addEventListener('input', (e) => {
-            if (localStorage.getItem('role') !== 'admin') return;
+            if (safeGetStorage('role') !== 'admin') return;
             const target = e.target;
             if (target && target.classList && target.classList.contains('editable')) {
                 scheduleAutoSyncToSheet();
